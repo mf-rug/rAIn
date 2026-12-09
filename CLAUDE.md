@@ -209,7 +209,7 @@ does and the data sources. This file is about how it's built and what bites.
 - GitHub disables scheduled workflows after 60 days without commits; the
   cron-job.org trigger is unaffected.
 
-## Status and open threads (as of 2026-10-21)
+## Status and open threads (as of 2026-12-09)
 
 - **Benchmarks after ~10 days (checked 2026-10-21; rainy days 10-13, 16, 17,
   18, 20, 21; all scored against KNMI's gauge-corrected radar, which favours
@@ -268,9 +268,27 @@ does and the data sources. This file is about how it's built and what bites.
 - **Drizzle from stations** (since 2026-10-18; first check above). Still
   open: whether clearing cloud ends drizzle (`CLEAR_BELOW`), needs cases
   where the cloud clears over a drizzling station (log kept 45 days now).
-- **Next check (~2026-11-04):** wet-log for cloud layer vs okta (clear and
-  mixed days) and drizzle-ends-when-clear; compare.json `kb` vs `knmi`
-  nationally; ECMWF vs persistence on the same hours.
+- **Second check (2026-12-09).** Rain (14 days kept, 6 rainy: 11-29, 12-01,
+  02, 03, 08, 09), CSI|bias at 5–30 / 35–60 / 65–90 / 95–120 min. East:
+  KNMI .70|.92 .50|.85 .39|.81 .35|.79; mean2 .67 .51 .41 .37; mean3
+  .64|1.12 .51|1.08 .44|1.10 .40|1.19 (beat KNMI 5/6 days at 35–60) → keep
+  mean3 at the point. Buienradar got much wetter (bias 1.7–2.7, was ~1.15;
+  small errors, so not a units bug: more light winter rain over 0.3 mm/h
+  than KNMI's gauge-corrected radar). National kb (KNMI+BR) .59|1.28 .46
+  .38 .34|1.61 vs KNMI .68 .47 .36 .30 → not used in the west.
+  **Sun** (14 days, winter): persistence MAE .116 / CSI .68 at 1–3 h vs
+  ICON-D2 .151, ECMWF .177 / .63 (still scored on different hours);
+  ICON-D2 now lowest MAE, ECMWF best CSI.
+  **Cloud layer** (wet-log okta, 2026-10-25…12-09, 162k station-times,
+  clear days included): correlation .77; overcast caught 89% day / 83%
+  night; clear called cloudy 6% / 2% → thread closed.
+  **Drizzle** (196k station-times): radar 0 under 62% of drizzle reports
+  (WaWa 22: 96%); still wet 60 min on 77% vs 7% for dry stations. But
+  "clearing ends it" fails: when the cloud field cleared over a drizzling
+  station it was still wet 72% (vs 77% under cloud), and 13% of drizzle
+  reports had a clear field (low stratus missed / drift). → The band's end
+  at `CLEAR_BELOW` and the "clearer sky … would likely end it" sentence
+  have no support; proposed: a plain fade instead.
 - **Touch scrubbing on iOS** was fixed with raw touch events (2026-10-11); the
   user is monitoring whether it stays fixed.
 - GitHub had an Actions incident on 2026-10-12 (push to `data` rejected with
