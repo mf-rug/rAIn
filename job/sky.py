@@ -99,7 +99,7 @@ LEAD_BINS = [(1, 3), (4, 6), (7, 12)]   # hours ahead
 SUNNY = 0.5                      # an hour with at least half its time in sunshine
 MIN_ELEV = 10                    # degrees; lower sun is left out of scoring
 DAYS = 7
-KEEP_DAYS = 14
+KEEP_DAYS = 365      # daily tallies are small; kept for long comparisons (was 14 until 2026-12-09)
 
 # Must match app.js / build.py.
 X0, Y0, X1, Y1 = 0, 6257115.396264, 1208534.924976, 7553162.131589
@@ -120,7 +120,7 @@ W, H = 700, 751
 # for checking this over more days.
 CLEAR_BELOW = 0.5               # cloud field value under which drizzle is unlikely (opaque cloud ≥ CLOUD_LOW)
 DRIFT_STEPS = 13                # +0..+120 min, every 10 min
-WET_KEEP_DAYS = 45              # long enough for rare cases (cloud clearing over drizzle) and clear days
+WET_KEEP_DAYS = 120             # a season (~120 KB a day, rewritten every run, so not a year)
 
 
 def iso(t):
@@ -659,14 +659,21 @@ class Sky:
                         guesses = {m: (fc.get(m, {}).get(iso(h)) or [None] * len(fc["ids"]))[k] for m in MODELS}
                         if prev is not None and elevation(issue - timedelta(minutes=30), self.stations[sid][1], self.stations[sid][2]) >= MIN_ELEV:
                             guesses["persistence"] = prev.get(sid)
-                        for m, f in guesses.items():
+                        # Each model is also scored on just the hours where
+                        # persistence is ("<model>@p", since 2026-12-09): it
+                        # needs a measured hour before the issue, so it is
+                        # scored on fewer, later-in-the-day hours than the
+                        # models, and only the same hours compare fairly.
+                        same = guesses.get("persistence") is not None
+                        for m, f in list(guesses.items()):
                             if f is None:
                                 continue
-                            row = day.setdefault(m, [[0] * 6 for _ in LEAD_BINS])[b]
-                            row[0] += round(abs(f - o), 3)
-                            row[1] += 1
-                            fs, os_ = f >= SUNNY, o >= SUNNY
-                            row[2 if fs and os_ else 3 if os_ else 4 if fs else 5] += 1
+                            for name in ([m, f"{m}@p"] if same and m != "persistence" else [m]):
+                                row = day.setdefault(name, [[0] * 6 for _ in LEAD_BINS])[b]
+                                row[0] += round(abs(f - o), 3)
+                                row[1] += 1
+                                fs, os_ = f >= SUNNY, o >= SUNNY
+                                row[2 if fs and os_ else 3 if os_ else 4 if fs else 5] += 1
             self.scored = iso(h)
             print("sun scored", iso(h))
             h += timedelta(hours=1)
@@ -689,24 +696,17 @@ class Sky:
             "n": [[(self.obs[t].get(sid) or [None, None])[1] for t in times] for sid in ids],
             "ww": [[(self.obs[t].get(sid) or [None, None, None])[2] for t in times] for sid in ids],
         }
-        # Stations reporting drizzle or rain in the last 20 minutes: the cloud
-        # field at them over the next two hours (drizzle ends when it clears).
-        wet = {sid: self.stations[sid][1:] for sid in ids
-               if any(wet_kind((self.obs[t].get(sid) or [None] * 3)[2]) for t in times[-2:])}
-        try:
-            t0, drift = cloud_drift(self.out, clouds or [], motion, wet)
-        except Exception as e:
-            print("cloud drift unavailable:", e)
-            t0, drift = None, {}
-        if drift:
-            sun["cloud"] = {"t0": t0, "step": 10, "clear": round(CLEAR_BELOW * 255), "v": drift}
+        # (Until 2026-12-09 sun.json also had "cloud": the drifted cloud field
+        # over drizzling stations, for ending "drizzle possible" where it
+        # cleared. The check showed clearing doesn't end drizzle; the app now
+        # fades it out instead. cloud_drift is kept for later checks.)
         (self.out / "sun.json").write_text(json.dumps(sun, separators=(",", ":")))
 
         # Scores over the last DAYS days, per model and lead bin.
         since = (now - timedelta(days=DAYS)).strftime("%Y-%m-%d")
         window = [v for d, v in self.days.items() if d > since]
         summary = {"t": iso(now), "days": len(window), "sunny": SUNNY, "leads": LEAD_BINS, "models": {}}
-        for m in MODELS + ["persistence"]:
+        for m in MODELS + ["persistence"] + [f"{m}@p" for m in MODELS]:
             rows = []
             for b in range(len(LEAD_BINS)):
                 ab, n, hit, miss, fa, cn = (sum(v.get(m, [[0] * 6] * len(LEAD_BINS))[b][i] for v in window) for i in range(6))

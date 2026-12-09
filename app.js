@@ -1467,7 +1467,7 @@ function sunSeries(pt) {
 // echo); KNMI's stations report it in their weather code (job/sky.py, checked
 // 2026-10-18). Drizzle is patchy, so the map shows the stations themselves,
 // and only near one (WET_KM) does the headline use it. Drizzle needs opaque
-// cloud, so its "possible" spell ends where the drifted cloud field clears.
+// cloud; its "possible" spell fades out over WET_FADE (persistence).
 const WET_KM = 20;
 // "recent": drizzle within the past hour but not at this moment (WaWa 22) —
 // on a drizzly day the sensor's gaps, when drops get too fine to detect.
@@ -1518,12 +1518,12 @@ function wetStation(pt) {
 
 const wetMarks = (pt) => !!wetStation(pt)?.pts.some((p) => p.kind);
 
-// When the drifted cloud over the station clears (drizzle then usually stops), or null.
-function wetUntil(w) {
-  if (!w?.cloud) return null;
-  const i = w.cloud.v.findIndex((v) => v < w.cloud.clear);
-  return i < 0 ? null : w.cloud.t0 + i * w.cloud.step;
-}
+// How long "drizzle possible" lasts after a station's report, fading out. It
+// used to end where the drifted cloud over the station cleared, but on the
+// 2026-12-09 check a drizzling station whose cloud field cleared was still
+// wet an hour later 72% of the time (77% under cloud): clearing told nothing.
+// What holds is persistence: still wet 60 min on 77%, vs 7% for dry stations.
+const WET_FADE = 90 * 60e3;
 
 // The map: stations reporting drizzle or rain at the timeline's moment (past
 // hour up to now; nothing over the forecast).
@@ -1606,12 +1606,24 @@ async function loadSunForecast() {
   }
 }
 
+// The sun per coming hour: for the next 3 hours the nearest station's last
+// measured hour where there is one (winter check 2026-12-09: mean error 0.12
+// vs 0.15–0.18 for the models at 1–3 h), after that the model.
+const SUN_PERSIST = 3 * 3600e3;
+function sunAhead() {
+  const meas = sunSeries(state.point)?.pts.filter((p) => p.v != null) ?? [];
+  const last = meas.length >= 3 && Date.now() - meas[meas.length - 1].t < 40 * 60e3
+    ? meas.reduce((a, p) => a + p.v, 0) / meas.length : null;
+  const now = Date.now();
+  return sunFc.hours.map((x) => (x.v != null && last != null && x.t - now <= SUN_PERSIST ? { ...x, v: last, measured: true } : x));
+}
+
 // The next daylight hours in words: "Sun, model forecast: grey until 14:00,
 // then sunny spells." Hidden at night or without a forecast.
 function drawSunLine() {
   const p = $('sunline');
   const now = Date.now();
-  const hours = sunFc.key ? sunFc.hours.filter((x) => x.t > now + 30 * 60e3 && x.v != null) : [];
+  const hours = sunFc.key ? sunAhead().filter((x) => x.t > now + 30 * 60e3 && x.v != null) : [];
   if (hours.length < 2 || hours[0].t - now > 3 * 3600e3) { p.hidden = true; return; }
   const level = (v) => (v >= 0.5 ? 'mostly sunny' : v >= 0.2 ? 'sunny spells' : 'grey');
   const runs = [];
@@ -1623,7 +1635,8 @@ function drawSunLine() {
   }
   const parts = runs.map((r, i) => (i < runs.length - 1 ? `${r.l} until ${hhmm(r.end)}` : r.l));
   const tail = runs.length === 1 ? ` until ${hhmm(runs[0].end)}` : '';
-  p.textContent = `Sun, model forecast: ${parts.join(', then ')}${tail}.`;
+  const src = hours[0].measured ? (hours.some((x) => !x.measured) ? 'as measured now, then model' : 'as measured now') : 'model forecast';
+  p.textContent = `Sun (${src}): ${parts.join(', then ')}${tail}.`;
   p.hidden = false;
 }
 
@@ -2217,10 +2230,11 @@ function drawGraph(series) {
     }
     el('text', { x: 0, y: wetMarks(state.point) ? 19 : 15, class: 'band' }, graph).textContent = `sunshine · ${sun.name}`;
   }
-  // Ahead: the model's sun (ECMWF), paler than the measured strip.
+  // Ahead: the last measured hour carried on, then the model (ECMWF), paler
+  // than the measured strip.
   if (sunFc.key && state.frames.length) {
     const xOf = (t) => (t - state.frames[0].t) / STEP * slot + slot / 2;
-    for (const { t, v } of sunFc.hours) {
+    for (const { t, v } of sunAhead()) {
       const x0 = Math.max(nowX + 4, xOf(t - 3600e3)), x1 = Math.min(w, xOf(t));
       if (v == null || x1 <= x0) continue;
       el('rect', { x: x0, y: 1, width: x1 - x0, height: 4, class: 'sun-cloud', opacity: 0.6 }, graph);
@@ -2230,7 +2244,7 @@ function drawGraph(series) {
 
   // Drizzle and rain a nearby station measured over the past hour (under the
   // sun strip), and while it drizzles now with the radar dry here, "drizzle
-  // possible" until the drifted cloud over it clears, fading over the 2 hours.
+  // possible", fading out over WET_FADE.
   const wst = wetStation(state.point);
   if (wst && state.frames.length) {
     const xOf = (t) => (t - state.frames[0].t) / STEP * slot + slot / 2;
@@ -2246,15 +2260,15 @@ function drawGraph(series) {
       else el('text', { x: 0, y: 19, class: 'band' }, graph).textContent = label;
     }
     if ((wst.now === 'drizzle' || wst.now === 'recent') && (series[state.nowIdx] ?? 0) < WET) {
-      const until = wetUntil(wst), end = Math.min(w, until ? xOf(until) : w);
+      const end = Math.min(w, xOf(state.frames[state.nowIdx].t + WET_FADE));
       if (end > nowX + 2) {
-        const fade = el('linearGradient', { id: 'wetfade', gradientUnits: 'userSpaceOnUse', x1: nowX, y1: 0, x2: w, y2: 0 }, defs);
+        const fade = el('linearGradient', { id: 'wetfade', gradientUnits: 'userSpaceOnUse', x1: nowX, y1: 0, x2: end, y2: 0 }, defs);
         el('stop', { offset: 0, 'stop-color': 'var(--drizzle)', 'stop-opacity': 0.55 }, fade);
-        el('stop', { offset: 1, 'stop-color': 'var(--drizzle)', 'stop-opacity': 0.1 }, fade);
+        el('stop', { offset: 1, 'stop-color': 'var(--drizzle)', 'stop-opacity': 0 }, fade);
         const y = yOf(0.25);
         el('rect', { x: nowX, y, width: end - nowX, height: base - y, fill: 'url(#wetfade)' }, graph);
         el('line', { x1: nowX, x2: end, y1: y, y2: y, class: 'wet-edge' }, graph);
-        el('text', { x: nowX + 4, y: y - 4, class: 'band' }, graph).textContent = until ? 'drizzle possible, until cloud clears' : 'drizzle possible';
+        el('text', { x: nowX + 4, y: y - 4, class: 'band' }, graph).textContent = 'drizzle possible';
       }
     }
   }
@@ -2412,13 +2426,13 @@ function verdictFor(ahead) {
   const wst = wetStation(state.point);
   state.stationVerdict = !!(wst?.now && !wetNow);
   if (state.stationVerdict) {
-    const clears = wetUntil(wst), where = `${wst.name} (${Math.round(wst.d)}\u00a0km)`;
+    const where = `${wst.name} (${Math.round(wst.d)}\u00a0km)`;
     $('verdict').textContent = wst.now === 'rain' ? 'Rain now' : wst.onOff ? 'Drizzle, on and off' : 'Drizzle now';
     let d = wst.now === 'recent'
       ? `${where} measured drizzle on and off over the past hour${wst.lastDrizzle ? `, last at ${hhmm(wst.lastDrizzle)}` : ''}; the radar doesn’t show it.`
       : `Measured at ${where} at ${hhmm(wst.nowAt)}; the radar doesn’t show it.`;
     if (at >= 0) d += ` Radar rain from ${hhmm(state.frames[state.nowIdx + at].t)}.`;
-    else if (wst.now !== 'rain' && clears && clears > Date.now()) d += ` Clearer sky around ${hhmm(clears)} would likely end it.`;
+    else if (wst.now !== 'rain') d += ' Drizzle like this usually lasts the next hour or so.';
     $('detail').textContent = d;
     return;
   }

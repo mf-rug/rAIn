@@ -48,7 +48,7 @@ LEADS = 24            # compared lead times: 5 … 120 min (KNMI's range)
 BR_BUDGET = 30        # seconds for all of one snapshot's Buienradar requests
 WET_MMH = 0.3
 DAYS = 7              # summary window
-KEEP_DAYS = 14
+KEEP_DAYS = 365      # daily tallies are small; kept for long comparisons (was 14 until 2026-12-09)
 STEP = timedelta(minutes=5)
 
 # Must match app.js / build.py.

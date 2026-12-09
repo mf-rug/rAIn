@@ -51,13 +51,16 @@ does and the data sources. This file is about how it's built and what bites.
   next field) and `cloud-motion-{t}.png` (mean of the last two, for the drift);
   `index.json` → `clouds` {bbox, frames, motion}. `sun.json` (stations' 10-min
   sunshine minutes, cloud okta, weather code for the last hour; `cloud`: the
-  drifted cloud field over stations reporting drizzle/rain, +0..+120 min),
-  `sky.json` (sun-forecast scores per model).
+  until 2026-12-09 also the drifted cloud over drizzling stations), `sky.json`
+  (sun-forecast scores per model; `<model>@p` = scored only on the hours
+  persistence is scored on, since 2026-12-09, for a fair comparison).
 - **Job state** lives in `state/` on the `data` branch (run/obs coarse counts,
   scores, compare snapshots, coverage mask; `wet-log.json`: per station every
   10 min [weather code, merged radar byte (max ~3 km), cloud field byte,
   okta, sunshine min] (okta/sunshine since 2026-10-21; ww or okta may be
-  null), 45 days, for checking drizzle and the cloud layer), not deployed.
+  null), 120 days, for checking drizzle and the cloud layer). Daily score
+  tallies in `compare.json` / `sky.json` are kept 365 days (14 until
+  2026-12-09). Not deployed.
 
 ## Things that bit before (don't repeat)
 
@@ -156,8 +159,9 @@ does and the data sources. This file is about how it's built and what bites.
   (~33 km) agreed on drizzle only 20% (patchy: no filled-in map); still wet
   60 min later 58% vs 23% baseline. So the app shows station dots (past hour
   to now; dry ones as rings), strip marks, "Drizzle now" when a station ≤20 km (`WET_KM`)
-  reports it and the radar is dry here, and "drizzle possible" until the
-  drifted cloud over that station drops below `CLEAR_BELOW`. WaWa 22
+  reports it and the radar is dry here, and "drizzle possible" fading out
+  over `WET_FADE` (90 min; until 2026-12-09 it ended where the drifted
+  cloud cleared, which the second check refuted). WaWa 22
   ("drizzle in the past hour, not now") counts as drizzle "on and off"
   (paler): on 2026-10-18 Eelde's sensor showed such gaps when drops got too
   fine to detect, while it felt like being inside the cloud all day.
@@ -288,7 +292,13 @@ does and the data sources. This file is about how it's built and what bites.
   station it was still wet 72% (vs 77% under cloud), and 13% of drizzle
   reports had a clear field (low stratus missed / drift). → The band's end
   at `CLEAR_BELOW` and the "clearer sky … would likely end it" sentence
-  have no support; proposed: a plain fade instead.
+  have no support. → Done 2026-12-09: the band fades over 90 min, the
+  sentence says drizzle like this usually lasts the next hour or so; the sun
+  line and strip use the station's last measured hour for the first 3 h
+  (`SUN_PERSIST`), the model after; models are now also scored on the
+  persistence hours (`<model>@p`); score tallies kept 365 days.
+- **Next check (~2027-01):** sun `@p` vs persistence (fair now); mean3 vs
+  KNMI over the longer history; whether Buienradar stays this wet.
 - **Touch scrubbing on iOS** was fixed with raw touch events (2026-10-11); the
   user is monitoring whether it stays fixed.
 - GitHub had an Actions incident on 2026-10-12 (push to `data` rejected with
