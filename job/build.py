@@ -168,7 +168,6 @@ def fetch_obs(t):
     raw = f["image1/image_data"][:]
     COVERAGE = COVERAGE or coverage_outline(raw < 65534)
     grid = encode(raw)
-    progress("merge")
     global OBS_VALID
     rows, cols, inside = LOOKUP
     OBS_VALID = inside & (raw[rows, cols] < 65534)   # newest download wins (the loop runs oldest first)
@@ -355,6 +354,7 @@ def main():
         except Exception as e:
             print(f"sky {step.__name__}:", e)
 
+    progress("merge")
     # KNMI and DWD merged: the app's default timeline (job/mix.py). Reliability
     # is scored for it, as it's what the app shows.
     global OBS_VALID
