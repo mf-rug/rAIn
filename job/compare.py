@@ -30,7 +30,6 @@ State in OUT/state/compare.json; summary for the app in OUT/compare.json.
 
 import json
 import math
-import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -46,6 +45,7 @@ POINTS = [
     (53.25, 5.75), (53.25, 6.2), (53.25, 6.65), (53.25, 7.1),
 ]
 LEADS = 24            # compared lead times: 5 … 120 min (KNMI's range)
+BR_BUDGET = 30        # seconds for all of one snapshot's Buienradar requests
 WET_MMH = 0.3
 DAYS = 7              # summary window
 KEEP_DAYS = 14
@@ -107,18 +107,33 @@ class Compare:
         self.dwd[key(f)] = self.latest_dwd
         obs, fc = {}, {}
         now = datetime.now(timezone.utc)
-        for i, (la, lo) in enumerate(POINTS):
+
+        def one(point):
+            la, lo = point
+            with urllib.request.urlopen(f"{BUIENRADAR}?lat={la}&lon={lo}", timeout=10) as r:
+                return json.load(r)["forecasts"]
+
+        # In parallel and capped (BR_BUDGET seconds for all 32): one by one,
+        # a slow Buienradar could take 32 × 10 s, past the job's time limit.
+        # Places not answered in time are left out of this snapshot.
+        from concurrent.futures import ThreadPoolExecutor, wait
+        pool = ThreadPoolExecutor(8)
+        futures = {pool.submit(one, pt): i for i, pt in enumerate(POINTS)}
+        done, slow = wait(futures, timeout=BR_BUDGET)
+        pool.shutdown(wait=False, cancel_futures=True)
+        if slow:
+            print(f"buienradar: {len(slow)} of {len(POINTS)} places too slow, left out")
+        for fut in done:
+            i = futures[fut]
             try:
-                with urllib.request.urlopen(f"{BUIENRADAR}?lat={la}&lon={lo}", timeout=10) as r:
-                    steps = json.load(r)["forecasts"]
+                steps = fut.result()
             except Exception as e:  # one place failing shouldn't stop the rest
-                print("buienradar", la, lo, e)
+                print("buienradar", *POINTS[i], e)
                 continue
             for st in steps:
                 t = datetime.fromisoformat(st["utcdatetime"]).replace(tzinfo=timezone.utc)
                 # Steps up to now are Buienradar's observations, later ones its forecast.
                 (obs if t <= now else fc).setdefault(key(t), [None] * len(POINTS))[i] = st["precipitation"]
-            time.sleep(0.1)
         self.br[key(f)] = {"obs": obs, "fc": fc}
 
     def score(self, t, grid):

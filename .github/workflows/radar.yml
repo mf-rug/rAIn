@@ -52,6 +52,7 @@ jobs:
         run: python job/build.py out
         timeout-minutes: 6
         env:
+          PYTHONUNBUFFERED: "1"   # progress lines appear live, so a run killed by the time limit still shows where it was
           KNMI_API_KEY: ${{ secrets.KNMI_API_KEY }}
           EUMETSAT_KEY: ${{ secrets.EUMETSAT_KEY }}
           EUMETSAT_SECRET: ${{ secrets.EUMETSAT_SECRET }}

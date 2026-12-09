@@ -45,6 +45,22 @@ STEP = timedelta(minutes=5)
 
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "out")
 
+# The workflow stops the step after 6 minutes and then publishes nothing. On
+# 2026-12-09 five runs hung that long (usually ~1 min) with no output to say
+# where: progress lines with elapsed seconds show it, and past LATE the
+# benchmark stages (comparison, reliability) are skipped for this run; they
+# catch up on the next one, and the fresh frames still get published.
+START = time.time()
+LATE = 240
+
+
+def progress(stage):
+    print(f"[{time.time() - START:4.0f}s] {stage}", flush=True)
+
+
+def late():
+    return time.time() - START > LATE
+
 
 def api(path):
     for attempt in range(4):
@@ -152,6 +168,7 @@ def fetch_obs(t):
     raw = f["image1/image_data"][:]
     COVERAGE = COVERAGE or coverage_outline(raw < 65534)
     grid = encode(raw)
+    progress("merge")
     global OBS_VALID
     rows, cols, inside = LOOKUP
     OBS_VALID = inside & (raw[rows, cols] < 65534)   # newest download wins (the loop runs oldest first)
@@ -202,6 +219,7 @@ def main():
     # Newest observed frame; KNMI publishes ~2 min after the nominal time. If
     # the next frame is due but not out yet, wait for it (up to 2 min). If it
     # isn't due yet (e.g. a duplicate trigger right after a run), stop here.
+    progress("observations")
     t0 = stamp(latest(OBS))
     if old.get("t0") == iso(t0):
         due = t0 + STEP + timedelta(minutes=1)
@@ -229,6 +247,7 @@ def main():
     # Newest forecast run: image1 is the analysis at the run time, 2..25 are
     # +5..+120 min. image1 is kept because a run can be newer than the latest
     # observed frame, and it fills that slot.
+    progress("forecast")
     fc_name = latest(FC)
     ref = stamp(fc_name)
     fc = []
@@ -258,6 +277,7 @@ def main():
     # (forecast stacked in one image, each run's +0 kept as an observed frame
     # for the past hour), and its values for the head-to-head. Optional: the
     # app works without it.
+    progress("dwd")
     dwd_meta = old.get("dwd") if (old.get("dwd") or {}).get("fc") else None
     try:
         dwd_ref, dwd_grids, dwd_frames, dwd_grid = dwd.fetch()
@@ -313,6 +333,7 @@ def main():
     # The sky between the rain (job/sky.py): cloud fields from satellite for
     # the map, stations' measured sunshine, and scores of models' sun
     # forecasts. Optional, like DWD.
+    progress("clouds")
     try:
         cl = sky.clouds(OUT, (old.get("clouds") or {}).get("frames", []), t0 - PAST * STEP - sky.CLOUD_STEP)
     except Exception as e:
@@ -327,6 +348,7 @@ def main():
         leftover.unlink()
     sky_state = sky.Sky(OUT, download)
     now = datetime.now(timezone.utc)
+    progress("stations")
     for step in (sky_state.update_stations, sky_state.update_forecasts, sky_state.score):
         try:
             step(now)
@@ -348,6 +370,7 @@ def main():
     if new_run is not None:
         verifier.add_run(ref, (mixed if mixed and len(mixed) == len(new_run) else new_run)[1:])
 
+    progress("wet log")
     # Stations' weather vs radar and clouds, for checking drizzle (job/sky.py).
     try:
         sky_state.log_wet((mix_block or {}).get("obs"), cl)
@@ -366,16 +389,25 @@ def main():
 
     # KNMI vs Buienradar (vs DWD): store the forecasts as they stand now, then
     # score every new observation against what they said 5 … 120 minutes earlier.
-    compare.snapshot(t0)
-    last = datetime.fromisoformat(old["t0"].replace("Z", "+00:00")) if old.get("t0") else t0 - STEP
-    for e in obs:
-        t = datetime.fromisoformat(e["t"].replace("Z", "+00:00"))
-        if t > last:
-            compare.score(t, np.array(Image.open(OUT / e["file"])))
-    compare.save(t0)
+    progress("comparison")
+    if late():
+        print("late: comparison skipped this run")
+    else:
+        compare.snapshot(t0)
+        last = datetime.fromisoformat(old["t0"].replace("Z", "+00:00")) if old.get("t0") else t0 - STEP
+        for e in obs:
+            t = datetime.fromisoformat(e["t"].replace("Z", "+00:00"))
+            if t > last:
+                compare.score(t, np.array(Image.open(OUT / e["file"])))
+        compare.save(t0)
 
     # How well recent forecasts held up (needs the frames above, before pruning).
-    scored, pending = verifier.update(t0)
+    progress("reliability")
+    if late():
+        print("late: reliability skipped this run")
+        scored, pending = 0, None
+    else:
+        scored, pending = verifier.update(t0)
     verifier.save()
     skill = verifier.summary(t0)
     if skill:
