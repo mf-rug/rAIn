@@ -185,6 +185,12 @@ does and the data sources. This file is about how it's built and what bites.
   `compare.json` on the live site.
 - Don't trust a single run: the job exits early ("nothing new") on duplicate
   triggers, so a fix often only shows on the next run with new data.
+- **The build step has a 6-minute limit** and publishes nothing when killed.
+  A normal run takes ~15 s of job time (~1.2 min with setup). Its log shows
+  `[ Ns] stage` progress lines (unbuffered since 2026-12-09, when five runs
+  hung with no output to say where); look there first. Past `LATE` (240 s)
+  the comparison and reliability stages are skipped for that run;
+  Buienradar's 32 requests run in parallel within `BR_BUDGET` (30 s).
 
 ## External setup (not in the repo)
 
