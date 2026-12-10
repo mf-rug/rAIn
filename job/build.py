@@ -52,6 +52,7 @@ OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "out")
 # catch up on the next one, and the fresh frames still get published.
 START = time.time()
 LATE = 240
+DWD_BUDGET = 100   # seconds for the DWD stage (downloads are abandoned past it; the last run's DWD data stays)
 
 
 def progress(stage):
@@ -278,8 +279,9 @@ def main():
     # app works without it.
     progress("dwd")
     dwd_meta = old.get("dwd") if (old.get("dwd") or {}).get("fc") else None
+    dwd_deadline = time.time() + DWD_BUDGET
     try:
-        dwd_ref, dwd_grids, dwd_frames, dwd_grid = dwd.fetch()
+        dwd_ref, dwd_grids, dwd_frames, dwd_grid = dwd.fetch(deadline=dwd_deadline)
         fc_name = f"dwd-fc-{dwd_ref:%Y%m%d%H%M}.png"
         if not (OUT / fc_name).exists():
             dwd.forecast_image(dwd_grids).save(OUT / fc_name, optimize=True)
@@ -310,8 +312,11 @@ def main():
         # from DWD's archive of runs, a few per run.
         missing = [oldest + k * STEP for k in range(PAST + 1) if oldest + k * STEP < dwd_ref and iso(oldest + k * STEP) not in map_obs]
         for t in missing[-3:]:
+            if time.time() > dwd_deadline:
+                print("dwd archive: out of time this run")
+                break
             try:
-                g0, f0 = dwd.fetch_analysis(t)
+                g0, f0 = dwd.fetch_analysis(t, deadline=dwd_deadline)
             except Exception as e:
                 print("dwd archive", iso(t), e)
                 continue

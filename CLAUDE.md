@@ -195,6 +195,11 @@ does and the data sources. This file is about how it's built and what bites.
   hung with no output to say where); look there first. Past `LATE` (240 s)
   the comparison and reliability stages are skipped for that run;
   Buienradar's 32 requests run in parallel within `BR_BUDGET` (30 s).
+  The progress lines showed the culprit on 2026-12-10: DWD's server, slow
+  enough that one run spent 335 s in the dwd stage (normally ~3 s) and two
+  never left it (a trickling download never trips the socket timeout). DWD
+  downloads now have a deadline (`DWD_BUDGET`, 100 s for the stage,
+  `dwd._download`); past it the run keeps the previous DWD data.
 
 ## External setup (not in the repo)
 

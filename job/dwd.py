@@ -20,6 +20,7 @@ between radar circles, so not a single outline).
 import io
 import math
 import tarfile
+import time
 import urllib.request
 from datetime import datetime, timezone
 
@@ -100,18 +101,34 @@ def _bytes(mmh, valid):
     return b
 
 
-def fetch_analysis(t):
+def _download(url, deadline):
+    """The file's bytes, or TimeoutError past deadline (time.time()). DWD's
+    server is sometimes very slow: on 2026-12-10 one run spent 335 s on this
+    stage (usually ~3 s for ~13 MB) and two more hit the job's 6-minute limit.
+    The socket timeout only fires when nothing arrives at all, so a slow
+    trickle needs a deadline of its own."""
+    chunks = []
+    with urllib.request.urlopen(url, timeout=30) as r:
+        while True:
+            if deadline is not None and time.time() > deadline:
+                raise TimeoutError(f"DWD download too slow: {sum(map(len, chunks)) >> 20} MB by the deadline")
+            b = r.read(1 << 18)
+            if not b:
+                return b"".join(chunks)
+            chunks.append(b)
+
+
+def fetch_analysis(t, deadline=None):
     """DWD's analysis (+0 step) at time t from its archive of runs:
     → (mm/h grid on the app's grid, byte frame on the map grid)."""
-    _, grids, frames, _ = fetch(f"{BASE}composite_rv_{t:%Y%m%d_%H%M}.tar", steps=1)
+    _, grids, frames, _ = fetch(f"{BASE}composite_rv_{t:%Y%m%d_%H%M}.tar", steps=1, deadline=deadline)
     return grids[0], frames[0]
 
 
-def fetch(url=URL, steps=25):
+def fetch(url=URL, steps=25, deadline=None):
     """→ (run time, mm/h grids on the app's grid for +0 … +120 min,
           byte frames on the DWD-wide map grid, that grid's description)."""
-    with urllib.request.urlopen(url, timeout=60) as r:
-        tar = tarfile.open(fileobj=io.BytesIO(r.read()))
+    tar = tarfile.open(fileobj=io.BytesIO(_download(url, deadline)))
     members = sorted((m for m in tar.getmembers() if m.name.endswith("-hd5")), key=lambda m: m.name)
     ref = datetime.strptime("".join(members[0].name.split("_")[2:4]), "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
     grids, frames, meta = [], [], None
